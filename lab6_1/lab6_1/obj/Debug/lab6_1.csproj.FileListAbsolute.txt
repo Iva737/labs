@@ -1,0 +1,8 @@
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\bin\Debug\lab6_1.exe.config
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\bin\Debug\lab6_1.exe
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\bin\Debug\lab6_1.pdb
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\obj\Debug\lab6_1.csproj.AssemblyReference.cache
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\obj\Debug\lab6_1.csproj.CoreCompileInputs.cache
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\obj\Debug\lab6_1.exe
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\obj\Debug\lab6_1.pdb
+C:\Users\Ghost\source\repos\lab6_1\lab6_1\bin\Debug\text.txt
