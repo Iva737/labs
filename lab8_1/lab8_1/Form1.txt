@@ -1,0 +1,521 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace lab8_1
+{
+    public class Form1 : Form //крч тут наследуем от основной формы
+    {
+        private readonly Timer _timer;
+        private Random rand;
+        static private Int32 HEIGHT = 700; //высота окна
+        static private Int32 WIDTH = 700;  //ширина окна
+
+        static private float scale = 1;     //масштабъ
+
+        private float camera_x = 0;
+        private float camera_y = 7;
+        private float camera_speed_x = 5; //горизонтальная текущая скорость
+
+        private double[,] map = new double[70, 70];
+
+        public Form1() //Конструктор
+        {
+            this.Text = "Ыыых хыхыххыхы";
+            this.ClientSize = new Size(HEIGHT, WIDTH);
+            this.rand = new Random();
+            
+            this.DoubleBuffered = true; //сначала рисуем потом показываем
+
+            //Уходим в запой
+            _timer = new Timer { Interval = 16 }; //прерывание от таймера каждые 16 мс Ё 60фпс
+            _timer.Tick += OnTimerTick; //фун-ия на сверх-мега прерывания (страшно если займет больше 16мс)
+            _timer.Start();
+
+            InitKeyboardControls();
+            //GenerateTerrainMap();
+            SyncTerrainWithCamera();
+            UpdateCameraControls();
+            InitMouseLook();
+        }
+
+        private void generateMap()
+        {
+            for(int y = 0; y < 32; y++)
+            {
+                for(int x = 0; x < 32; x++)
+                {
+                    this.map[y, x] = this.rand.NextDouble();
+                }
+            }
+        }
+        private void OnTimerTick(object sender, EventArgs e) //функция прерывания по таймеру
+        {
+            UpdateCameraControls();
+            SyncTerrainWithCamera();
+            //Перемещаем все что перемещается
+            this.camera_x += this.camera_speed_x;
+            this.camera_speed_x = this.camera_speed_x + 1;
+            //Прогружаем карту
+            camPos.Z += 0f;
+            
+
+            this.Invalidate(); //запускаем перерисование и рисование след. кадра
+        }
+
+        protected override void OnPaint(PaintEventArgs e) //Фун-ия рисования, В унаследованном классе она запускается ~ после this.Invalidate();
+        {
+            base.OnPaint(e); //ждем отрисовки от родителя, так как тут заменено на другое
+
+            //включаем сглаживание краёв фигур
+            //e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
+
+            //очищаем фон и рисуем объект в новых координатах
+            e.Graphics.Clear(Color.FromArgb(107, 164, 250));
+            RenderTerrain3D(e.Graphics);
+        }
+        private struct Vec3
+        {
+            public float X, Y, Z;
+            public Vec3(float x, float y, float z) { X = x; Y = y; Z = z; }
+
+            public static Vec3 operator +(Vec3 a, Vec3 b) => new Vec3(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+            public static Vec3 operator -(Vec3 a, Vec3 b) => new Vec3(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+            public static Vec3 operator *(Vec3 a, float s) => new Vec3(a.X * s, a.Y * s, a.Z * s);
+
+            public static float Dot(Vec3 a, Vec3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+
+            public static Vec3 Cross(Vec3 a, Vec3 b) => new Vec3(
+                a.Y * b.Z - a.Z * b.Y,
+                a.Z * b.X - a.X * b.Z,
+                a.X * b.Y - a.Y * b.X
+            );
+
+            public Vec3 Normalized()
+            {
+                float len = (float)Math.Sqrt(X * X + Y * Y + Z * Z);
+                return len > 1e-6f ? new Vec3(X / len, Y / len, Z / len) : new Vec3(0, 1, 0);
+            }
+        }
+
+        private struct TriFace
+        {
+            public Vec3 A, B, C;
+            public float Depth;
+            public float Light; // 0..1
+        }
+
+        // Настройки сетки и камеры
+        private const float CellSpacing = 2.0f;      // расстояние между вершинами (в равносторонней сетке dz = dx * sqrt(3)/2)
+        private const float HeightScale = 6.5f;      // амплитуда холмов и впадин
+        private const float Fov = 300.0f;            // фокусное расстояние проекции
+        private const float NearPlane = 0.5f;        // ближняя плоскость отсечения
+
+        private Vec3 camPos = new Vec3(0f, 9f, -6f);
+        private float camYaw = 0f;                   // поворот влево/вправо (рад)
+        private float camPitch = -0.22f;             // небольшой наклон взгляда вниз (рад)
+        private Vec3 lightDir = new Vec3(-0.45f, 0.80f, -0.35f).Normalized(); // направление НА источник света
+
+        // Генерация карты высот (холмы и впадины) в double[,]
+        private void GenerateTerrainMap(int offsetX = 0, int offsetZ = 0)
+        {
+            int rows = this.map.GetLength(0);
+            int cols = this.map.GetLength(1);
+
+            for (int z = 0; z < rows; z++)
+            {
+                for (int x = 0; x < cols; x++)
+                {
+                    double wx = (x + offsetX) * 0.22;
+                    double wz = (z + offsetZ) * 0.22;
+
+                    // Комбинация волн и локальных холмов/впадин в диапазоне [-1..1]
+                    double hills = Math.Sin(wx) * Math.Cos(wz) * 0.55;
+                    double ridges = Math.Sin(wx * 2.1 + wz * 1.4) * 0.25;
+                    double basin = Math.Cos(Math.Sqrt(Math.Pow((x + offsetX) - 16, 2) + Math.Pow((z + offsetZ) - 16, 2)) * 0.35) * 0.20;
+
+                    this.map[z, x] = hills + ridges + basin;
+                }
+            }
+        }
+
+        // Перевод индекса сетки (gx, gz) в мировые координаты (сдвиг чётных/нечётных рядов для равносторонних треугольников)
+        /*
+        private Vec3 GridToWorld(int gx, int gz)
+        {
+            float dz = CellSpacing * 0.8660254f; // sqrt(3)/2 — высота равностороннего треугольника со стороной CellSpacing
+            float rowShift = (gz % 2 != 0) ? (CellSpacing * 0.5f) : 0f;
+
+            float wx = gx * CellSpacing + rowShift;
+            float wz = gz * dz;
+            float wy = (float)this.map[gz, gx] * HeightScale;
+
+            return new Vec3(wx, wy, wz);
+        }
+        */
+
+        // Преобразование мировой точки в координаты камеры (камера смотрит вперёд по +Z)
+        private Vec3 WorldToCamera(Vec3 p)
+        {
+            Vec3 d = p - camPos;
+
+            // Поворот вокруг оси Y (yaw)
+            float cosY = (float)Math.Cos(-camYaw);
+            float sinY = (float)Math.Sin(-camYaw);
+            float x1 = d.X * cosY - d.Z * -sinY;
+            float z1 = d.X * -sinY + d.Z * cosY;
+
+            // Поворот вокруг оси X (pitch)
+            float cosP = (float)Math.Cos(-camPitch);
+            float sinP = (float)Math.Sin(-camPitch);
+            float y2 = d.Y * cosP - z1 * -sinP;
+            float z2 = d.Y * -sinP + z1 * cosP;
+
+            return new Vec3(x1, y2, z2);
+        }
+
+        // Перспективная проекция точки из пространства камеры на экран
+        private bool ProjectToScreen(Vec3 camPoint, out PointF screenPt)
+        {
+            if (camPoint.Z <= NearPlane)
+            {
+                screenPt = default;
+                return false;
+            }
+
+            float invZ = (Fov * scale) / camPoint.Z;
+            float sx = (WIDTH * 0.5f) + camPoint.X * invZ;
+            float sy = (HEIGHT * 0.5f) - camPoint.Y * invZ; // в 2D-экране Y растёт вниз
+
+            screenPt = new PointF(sx, sy);
+            return true;
+        }
+
+        // Расчёт освещённости треугольника по его нормали (Lambert + лёгкий блик)
+        private float ComputeTriangleLight(Vec3 a, Vec3 b, Vec3 c)
+        {
+            Vec3 normal = Vec3.Cross(b - a, c - a).Normalized();
+            if (normal.Y < 0) normal = normal * -1f; // держим нормаль направленной вверх/наружу
+
+            float diffuse = Math.Max(0.15f, Vec3.Dot(normal, lightDir)); // 0.15 — фоновая подсветка теней
+
+            // Лёгкий направленный блик от камеры
+            Vec3 centroid = (a + b + c) * (1f / 3f);
+            Vec3 viewDir = (camPos - centroid).Normalized();
+            Vec3 halfVec = (lightDir + viewDir).Normalized();
+            float spec = (float)Math.Pow(Math.Max(0f, Vec3.Dot(normal, halfVec)), 18f) * 0.35f;
+
+            return Math.Min(1.0f, diffuse + spec);
+        }
+
+        // Сборка треугольников из карты высот, расчёт света и сортировка от дальних к ближним
+        private List<TriFace> BuildSortedTriangles()
+        {
+            int rows = this.map.GetLength(0);
+            int cols = this.map.GetLength(1);
+            List<TriFace> faces = new List<TriFace>((rows - 1) * (cols - 1) * 2);
+
+            for (int z = 0; z < rows - 1; z++)
+            {
+                bool oddRow = (Math.Abs(gridOriginZ + z) % 2 != 0);
+                for (int x = 0; x < cols - 1; x++)
+                {
+                    Vec3 p00 = GridToWorld(x, z);
+                    Vec3 p10 = GridToWorld(x + 1, z);
+                    Vec3 p01 = GridToWorld(x, z + 1);
+                    Vec3 p11 = GridToWorld(x + 1, z + 1);
+
+                    TriFace f1, f2;
+                    if (!oddRow)
+                    {
+                        // Чётный ряд (сдвинут следующий ряд +0.5): короткая диагональ идёт от p10 к p01
+                        f1 = MakeFace(p00, p01, p10);
+                        f2 = MakeFace(p10, p01, p11);
+                    }
+                    else
+                    {
+                        // Нечётный ряд (сдвинут текущий ряд +0.5): короткая диагональ идёт от p00 к p11
+                        f1 = MakeFace(p00, p01, p11);
+                        f2 = MakeFace(p00, p11, p10);
+                    }
+
+                    faces.Add(f1);
+                    faces.Add(f2);
+                }
+            }
+
+            // Painter's algorithm: рисуем сначала дальние треугольники
+            faces.Sort((t1, t2) => t2.Depth.CompareTo(t1.Depth));
+            return faces;
+        }
+
+        private TriFace MakeFace(Vec3 a, Vec3 b, Vec3 c)
+        {
+            Vec3 ca = WorldToCamera(a);
+            Vec3 cb = WorldToCamera(b);
+            Vec3 cc = WorldToCamera(c);
+
+            float avgZ = (ca.Z + cb.Z + cc.Z) / 3.0f;
+            float light = ComputeTriangleLight(a, b, c);
+
+            return new TriFace
+            {
+                A = a,
+                B = b,
+                C = c,
+                Depth = avgZ,
+                Light = light
+            };
+        }
+
+        // Цвет поверхности с учётом высоты (впадины -> холмы) и интенсивности света
+        private Color ShadeTerrainColor(float avgHeightNorm, float light)
+        {
+            // avgHeightNorm примерно в [-1..1]
+            float t = Math.Max(0f, Math.Min(1f, (avgHeightNorm + 1f) * 0.5f));
+
+            // Градиент от тёмно-синего/бирюзового во впадинах к зелёному и светлому на вершинах
+            float baseR = 25 + t * 145;
+            float baseG = 95 + t * 125;
+            float baseB = 155 - t * 65;
+
+            int r = Math.Max(0, Math.Min(255, (int)(baseR * light)));
+            int g = Math.Max(0, Math.Min(255, (int)(baseG * light)));
+            int b = Math.Max(0, Math.Min(255, (int)(baseB * light)));
+
+            return Color.FromArgb(r, g, b);
+        }
+
+        // Основная функция отрисовки 3D-ландшафта на Graphics
+        private void RenderTerrain3D(Graphics g)
+        {
+            g.Clear(Color.FromArgb(107, 164, 250));
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            List<TriFace> faces = BuildSortedTriangles();
+            PointF[] poly = new PointF[3];
+
+            using (Pen wirePen = new Pen(Color.FromArgb(45, 255, 255, 255), 1f))
+            {
+                foreach (var face in faces)
+                {
+                    Vec3 ca = WorldToCamera(face.A);
+                    Vec3 cb = WorldToCamera(face.B);
+                    Vec3 cc = WorldToCamera(face.C);
+
+                    if (!ProjectToScreen(ca, out poly[0]) ||
+                        !ProjectToScreen(cb, out poly[1]) ||
+                        !ProjectToScreen(cc, out poly[2]))
+                    {
+                        continue;
+                    }
+
+                    float avgYNorm = ((face.A.Y + face.B.Y + face.C.Y) / 3f) / Math.Max(0.001f, HeightScale);
+                    Color fill = ShadeTerrainColor(avgYNorm, face.Light);
+
+                    using (SolidBrush brush = new SolidBrush(fill))
+                    {
+                        g.FillPolygon(brush, poly);
+                    }
+
+                    // Тонкая сетка рёбер треугольников (убери строку ниже, если нужен сплошной рельеф)
+                    //g.DrawPolygon(wirePen, poly);
+                }
+            }
+        }
+        private readonly HashSet<Keys> pressedKeys = new HashSet<Keys>();
+        private float moveSpeed = 0.45f;
+        private float turnSpeed = 0.035f;
+
+        // Подключение обработчиков клавиатуры (вызвать один раз в конструкторе Form1)
+        private void InitKeyboardControls()
+        {
+            this.KeyPreview = true;
+            this.KeyDown += (s, e) => pressedKeys.Add(e.KeyCode);
+            this.KeyUp += (s, e) => pressedKeys.Remove(e.KeyCode);
+        }
+
+        // Перехват стрелок, чтобы WinForms не пытался переключать ими фокус
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData)
+            {
+                case Keys.Up:
+                case Keys.Down:
+                case Keys.Left:
+                case Keys.Right:
+                    return true;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        // Обновление позиции и поворота камеры (вызывать в OnTimerTick)
+        private void UpdateCameraControls()
+        {
+            // Вектор взгляда вперёд и вправо в горизонтальной плоскости XZ
+            float sinY = (float)Math.Sin(camYaw);
+            float cosY = (float)Math.Cos(camYaw);
+
+            Vec3 forward = new Vec3(sinY, 0f, cosY);
+            Vec3 right = new Vec3(cosY, 0f, -sinY);
+
+            // Движение WASD
+            if (pressedKeys.Contains(Keys.W)) camPos += forward * moveSpeed;
+            if (pressedKeys.Contains(Keys.S)) camPos -= forward * moveSpeed;
+            if (pressedKeys.Contains(Keys.D)) camPos += right * moveSpeed;
+            if (pressedKeys.Contains(Keys.A)) camPos -= right * moveSpeed;
+
+            // Высота камеры (Space — вверх, Shift — вниз)
+            if (pressedKeys.Contains(Keys.Space)) camPos.Y += moveSpeed * 0.7f;
+            if (pressedKeys.Contains(Keys.ShiftKey) || pressedKeys.Contains(Keys.LShiftKey)) camPos.Y -= moveSpeed * 0.7f;
+
+            // Повороты камеры (стрелки или Q/E)
+            if (pressedKeys.Contains(Keys.Left) || pressedKeys.Contains(Keys.Q)) camYaw -= turnSpeed;
+            if (pressedKeys.Contains(Keys.Right) || pressedKeys.Contains(Keys.E)) camYaw += turnSpeed;
+            if (pressedKeys.Contains(Keys.Up)) camPitch = Math.Min(1.2f, camPitch + turnSpeed * 0.8f);
+            if (pressedKeys.Contains(Keys.Down)) camPitch = Math.Max(-1.2f, camPitch - turnSpeed * 0.8f);
+        }
+        private bool isMouseLooking = false;
+        private Point lastMousePos;
+        private float mouseSensitivity = 0.0045f; // чувствительность мыши
+
+        // Подключение обработчиков мыши (вызвать один раз в конструкторе Form1)
+        private void InitMouseLook()
+        {
+            this.MouseDown += OnMouseLookDown;
+            this.MouseMove += OnMouseLookMove;
+            this.MouseUp += OnMouseLookUp;
+        }
+
+        private void OnMouseLookDown(object sender, MouseEventArgs e)
+        {
+            // Включаем вращение при зажатии ЛКМ или ПКМ
+            if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right)
+            {
+                isMouseLooking = true;
+                lastMousePos = e.Location;
+                this.Cursor = Cursors.SizeAll;
+            }
+        }
+
+        private void OnMouseLookMove(object sender, MouseEventArgs e)
+        {
+            if (!isMouseLooking) return;
+
+            int dx = e.X - lastMousePos.X;
+            int dy = e.Y - lastMousePos.Y;
+            lastMousePos = e.Location;
+
+            // Горизонтальное движение мыши меняет рысканье (yaw)
+            camYaw += dx * mouseSensitivity;
+
+            // Вертикальное движение мыши меняет тангаж (pitch) с ограничением, чтобы не перевернуть камеру
+            camPitch -= dy * mouseSensitivity;
+            const float maxPitch = 1.45f; // ~83 градуса
+            if (camPitch > maxPitch) camPitch = maxPitch;
+            if (camPitch < -maxPitch) camPitch = -maxPitch;
+        }
+
+        private void OnMouseLookUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right)
+            {
+                isMouseLooking = false;
+                this.Cursor = Cursors.Default;
+            }
+        }
+
+        private int gridOriginX = 0;
+        private int gridOriginZ = 0;
+
+        // Детерминированная функция высоты от мировых координат сетки (wx, wz)
+        private double SampleHeight(int worldX, int worldZ)
+        {
+            double shiftX = (Math.Abs(worldZ) % 2 != 0) ? 0.5 : 0.0;
+            double realX = worldX + shiftX;
+            double realZ = worldZ * 0.8660254;
+
+            double frequency = 0.28;
+            double x = realX * frequency;
+            double z = realZ * frequency;
+
+            // 1. Искривление пространства (Domain Warping), чтобы хребты не были прямыми
+            double warpX = x + 0.65 * Math.Sin(z * 0.73 + 1.3) + 0.30 * Math.Cos(x * 1.17 - z * 0.91);
+            double warpZ = z + 0.65 * Math.Cos(x * 0.67 + 2.1) + 0.30 * Math.Sin(x * 0.83 + z * 1.29);
+
+            // 2. Смесь повернутых волн с некратными (иррациональными) частотами и сдвигами фаз
+            double w1 = Math.Sin(warpX * 1.00 + warpZ * 0.41 + 0.5) * 0.45;
+            double w2 = Math.Cos(warpX * 0.63 - warpZ * 1.37 + 1.9) * 0.35;
+            double w3 = Math.Sin(warpX * 1.73 + warpZ * 1.61 - 0.8) * 0.22; // хребты под углом
+            double w4 = Math.Cos(warpX * 2.89 - warpZ * 2.13 + 2.7) * 0.12; // средние неровности
+            double w5 = Math.Sin(warpX * 4.31 + warpZ * 3.79 + 4.1) * 0.06; // мелкий рельеф
+
+            // 3. Острые гребни (Ridged noise): инвертируем модуль синуса для реалистичных пиков
+            double ridge = (1.0 - Math.Abs(Math.Sin(warpX * 0.85 - warpZ * 0.95 + 1.1))) * 0.28 - 0.14;
+
+            double baseHeight = w1 + w2 + w3 + w4 + w5 + ridge;
+
+            // Плавный рост гор по бокам (если оставляешь каньон/долину)
+            double distFromCenter = -Math.Cos(realX*0.1);
+
+            return baseHeight + distFromCenter;
+        }
+
+        // Заполнение окна map[rows, cols] начиная с мирового смещения (originX, originZ)
+        private void UpdateTerrainWindow(int originX, int originZ)
+        {
+            gridOriginX = originX;
+            gridOriginZ = originZ;
+
+            int rows = this.map.GetLength(0);
+            int cols = this.map.GetLength(1);
+
+            for (int gz = 0; gz < rows; gz++)
+            {
+                for (int gx = 0; gx < cols; gx++)
+                {
+                    this.map[gz, gx] = SampleHeight(originX + gx, originZ + gz);
+                }
+            }
+        }
+
+        // Слежение за камерой: подгружаем новые ряды/столбцы, когда камера сдвинулась на 1+ шаг сетки
+        private void SyncTerrainWithCamera()
+        {
+            int rows = this.map.GetLength(0);
+            int cols = this.map.GetLength(1);
+            float dz = CellSpacing * 0.8660254f;
+
+            // Центрируем сетку по X вокруг камеры, а по Z держим немного позади камеры, чтобы она видела простор впереди
+            int targetOriginX = (int)Math.Floor(camPos.X / CellSpacing) - (cols / 2);
+            int targetOriginZ = (int)Math.Floor(camPos.Z / dz) - 4;
+
+            if (targetOriginX != gridOriginX || targetOriginZ != gridOriginZ)
+            {
+                UpdateTerrainWindow(targetOriginX, targetOriginZ);
+            }
+        }
+
+        // ОБНОВЛЁННАЯ GridToWorld (учитывает глобальные координаты и глобальную чётность ряда)
+        private Vec3 GridToWorld(int gx, int gz)
+        {
+            int worldX = gridOriginX + gx;
+            int worldZ = gridOriginZ + gz;
+
+            float dz = CellSpacing * 0.8660254f;
+            float rowShift = (Math.Abs(worldZ) % 2 != 0) ? (CellSpacing * 0.5f) : 0f;
+
+            float wx = worldX * CellSpacing + rowShift;
+            float wz = worldZ * dz;
+            float wy = (float)this.map[gz, gx] * HeightScale;
+
+            return new Vec3(wx, wy, wz);
+        }
+    }
+}

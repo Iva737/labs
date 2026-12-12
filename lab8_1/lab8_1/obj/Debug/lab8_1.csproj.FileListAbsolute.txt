@@ -1,0 +1,11 @@
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.csproj.AssemblyReference.cache
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.Form1.resources
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.Properties.Resources.resources
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.csproj.GenerateResource.cache
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.csproj.CoreCompileInputs.cache
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\bin\Debug\lab8_1.exe.config
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\bin\Debug\lab8_1.exe
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\bin\Debug\lab8_1.pdb
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.exe
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.pdb
+C:\Users\Ghost\source\repos\lab8_1\lab8_1\obj\Debug\lab8_1.Form2.resources
