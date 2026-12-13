@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.Drawing.Text;
 using System.IO;
 using System.Windows.Forms;
 
@@ -8,403 +9,235 @@ namespace lab8_1
     public class Form1 : Form
     {
         private readonly Timer _timer;
-        static private Int32 HEIGHT = 700; // высота окна
-        static private Int32 WIDTH = 700;  // ширина окна
-        static private string path = "C:\\Users\\Ghost\\source\\repos\\lab8_1\\lab8_1\\potate.obj";
-        static private float fov1 = 1f;   // масштаб
-        static private double scale = 1f;   // размер фигуры
-        static private double XDiv = 0f, YDiv = -1.5f, ZDiv = 3f; // смещение фигуры
-        static private double camera_x = 0f, camera_y = 2f, camera_z = 5f;
+        static private Int32 HEIGHT = 800; // высота окна
+        static private Int32 WIDTH = 800;  // ширина окна
+        static private float fov = 450f;   // Угнол обзора
+
+        static private double XDiv = 0f, YDiv = -1.8f, ZDiv = 0f; // смещение фигуры
+        static private double camera_x = 0f, camera_y = 0f, camera_z = 0f;
 
 
-        // Массив рёбер: каждая строка — [x1, y1, z1, x2, y2, z2]
+        // массив ребер каждая строка {x1, y1, z1, x2, y2, z2}
         private double[,] lines;
 
-        // Углы вращения объекта (в радианах)
-        private double angleX = 0, angleY = 0, angleZ = 0;
+        // ГЕНЕРАТОР
+        private double[] lastTerrain; // последни1 ряд
+        private static int rows = 60; // кол-во строк
+        private static int cols = 90; // кол-во столбцов
+        private readonly Random rnd; // для случайной генерации seed
+        private int seed; // Сид это просто сдвиг координаты Z
+        private int genZ = 0; // координата Z для новой линии (Зумеры)
+        private int indexLastFree = 0; // последняя свободная ячейка ребра
+        private int sizeOneRow; // размер одного ряда в ребрах
+        private double scale = 0.4d; // масштаб ребра генератора (больше масщтаб больше ребра)
 
-        private readonly Random rnd;
-        private int _ticksPassed = 0;
-        private const int TicksPerRegen = 70;
+        // Для отрисовки
+        private Color bgColor;
+        private double indexSun = 0; // [0, 1] для анимации солнца
+        private double sizeSun = 0.3d; // размер солнца от ширины и высоты (черевато овалом)
+
+
 
         public Form1()
         {
             this.rnd = new Random();
+            this.seed = rnd.Next(0, 100000); // слуйчайный seed
+
             this.Text = "Ыыых хыхыххыхы";
             this.ClientSize = new Size(WIDTH, HEIGHT);
             this.DoubleBuffered = true;
 
-            InitGrid(); // Заполняем массив рёбер
+            this.bgColor = Color.FromArgb(23, 1, 48);
 
-            _timer = new Timer { Interval = 16 }; // ~60 FPS
-            _timer.Tick += OnTimerTick;
+            InitGrid(); // Подготавливаем поверхность
+
+            // Настройка прерывания по таймеру
+            _timer = new Timer { Interval = 18 }; // ~60 FPS
+            _timer.Tick += OnTimerTick; // добавляем функцию после срабатывания прерывания
             _timer.Start();
         }
-
-
-
-
-
-        private void InitObject()
+        private void InitGrid() //Инициализация сетки поверхности
         {
-            if (!System.IO.File.Exists(path))
+            XDiv = -cols * scale / 2; // Сдвигаем сетку поверхности так чтоб середина Х была в 0
+            sizeOneRow = (3 * cols) - 2; //расчет размера одного ряда территории
+
+            lines = new double[rows* sizeOneRow, 6]; //заполняем слегка
+
+            //Создаем и заполняем нулевой вектор для правильной работы генерации
+            lastTerrain = new double[cols];
+            for (int i = 0; i < cols; i++)
+                lastTerrain[i] = getHeight(i, genZ + seed);
+            genZ++;
+
+            //Генерируем поверхность
+            for (int i = 0; i < rows; i++)
             {
-                MessageBox.Show("Файл не найден: " + path);
-                return;
-            }
-
-            string[] rawLines = System.IO.File.ReadAllLines(path);
-
-            // 1. Сначала считаем количество непустых строк, чтобы выделить точный размер массива
-            int validCount = 0;
-            for (int i = 0; i < rawLines.Length; i++)
-            {
-                if (!string.IsNullOrWhiteSpace(rawLines[i]))
-                    validCount++;
-            }
-
-            lines = new double[validCount, 6];
-
-            // 2. Парсим координаты каждой строки в массив lines
-            int rowIndex = 0;
-            char[] separators = new char[] { ' ', '\t' };
-
-            for (int i = 0; i < rawLines.Length; i++)
-            {
-                string line = rawLines[i].Trim();
-                if (string.IsNullOrEmpty(line)) continue;
-
-                // RemoveEmptyEntries игнорирует лишние пробелы, если они встретятся между числами
-                string[] parts = line.Split(separators, StringSplitOptions.RemoveEmptyEntries);
-
-                if (parts.Length < 6) continue;
-
-                for (int j = 0; j < 6; j++)
-                {
-                    // Заменяем запятую на точку, чтобы корректно читались числа вида "1.5" и "1,5"
-                    string normalized = parts[j].Replace(',', '.');
-                    lines[rowIndex, j] = double.Parse(normalized, System.Globalization.CultureInfo.InvariantCulture)*scale;
-                    
-                }
-                for(int j = 0; j<2; j++)
-                {
-                    lines[rowIndex, 0 + 3*j] += XDiv;
-                    lines[rowIndex, 1 + 3*j] += YDiv;
-                    lines[rowIndex, 2 + 3*j] += ZDiv;
-                }
-
-                rowIndex++;
+                genNewRow();
             }
         }
-        private void InitPotate()
+        private void genNewRow() // генерируем следущий ряд поверхности
         {
-            int latSteps = 30;        // количество колец по вертикали (широта)
-            int lonSteps = 48;        // количество сегментов по кругу (долгота)
-            double baseRadius = 1.8;  // средний радиус объекта
-            double bumpiness = 0.2;  // сила искажения (0.20 — планета, 0.45 — картошка)
-                                    
-
-            // 1. Генерируем 10 случайных 3D-волн, чтобы рельеф был плавным и без швов на стыках
-            int waveCount = 7;
-            double[,] waves = new double[waveCount, 6]; // [vx, vy, vz, freq, phase, amp]
-
-            for (int w = 0; w < waveCount; w++)
+            double genX; // Сдвиг по четности ряда
+            if (genZ % 2 == 0) //четность ряда
             {
-                double freq = 1.5 + this.rnd.NextDouble() * (3.8 - 1.5);
-                double vx = this.rnd.NextDouble() * 2.0 - 1.0;
-                double vy = this.rnd.NextDouble() * 2.0 - 1.0;
-                double vz = this.rnd.NextDouble() * 2.0 - 1.0;
-
-                double len = Math.Sqrt(vx * vx + vy * vy + vz * vz);
-                if (len < 1e-6) len = 1.0;
-
-                waves[w, 0] = vx / len;
-                waves[w, 1] = vy / len;
-                waves[w, 2] = vz / len;
-                waves[w, 3] = freq;
-                waves[w, 4] = this.rnd.NextDouble() * 2.0 * Math.PI;
-                waves[w, 5] = (0.3 + this.rnd.NextDouble() * 0.7) / freq;
+                genX = 0;
+            } else
+            {
+                genX = 0.5;
             }
 
-            // 2. Вычисляем 3D-координаты всех вершин сетки: grid[широта, долгота, x/y/z]
-            double[,,] grid = new double[latSteps + 1, lonSteps, 3];
+            // генерируем высоты
+            double[] Terrain = new double[cols];
+            for (int i = 0; i < cols; i++)
+                Terrain[i] = getHeight(((double)i)+genX, genZ + seed);
 
-            for (int i = 0; i <= latSteps; i++)
+            // преобразуем в ребра для 3д движка
+            for (int i = 0; i<(cols-1); i++) //сначала ребра между элементами одного ряда
+                setLine(i+genX, Terrain[i], genZ, 1 + i + genX, Terrain[i+1], genZ);
+
+            // Добавляем ребра по сгенерированным рядам поверхности
+            if (genZ % 2 == 0) //если этот ряд без сдвига
             {
-                double theta = Math.PI * i / latSteps; // от 0 до Pi
-                double sinTheta = Math.Sin(theta);
-                double cosTheta = Math.Cos(theta);
-
-                for (int j = 0; j < lonSteps; j++)
-                {
-                    double phi = 2.0 * Math.PI * j / lonSteps; // от 0 до 2*Pi
-
-                    // Единичный вектор на сфере
-                    double nx = sinTheta * Math.Cos(phi);
-                    double ny = cosTheta;
-                    double nz = sinTheta * Math.Sin(phi);
-
-                    // Суммируем отклонение радиуса по всем волнам
-                    double noise = 0.0;
-                    for (int w = 0; w < waveCount; w++)
-                    {
-                        double dot = nx * waves[w, 0] + ny * waves[w, 1] + nz * waves[w, 2];
-                        noise += Math.Sin(dot * waves[w, 3] * Math.PI + waves[w, 4]) * waves[w, 5];
-                    }
-
-                    double r = baseRadius + noise * bumpiness;
-
-                    grid[i, j, 0] = nx * r;
-                    grid[i, j, 1] = ny * r;
-                    grid[i, j, 2] = nz * r;
-                }
+                for (int i = 0; i < (cols - 1); i++)
+                    setLine(i + 1, Terrain[i + 1], genZ, i + 0.5d, lastTerrain[i], genZ - 1);
+                for (int i = 0; i < cols; i++)
+                    setLine(i, Terrain[i], genZ, i + 0.5d, lastTerrain[i], genZ - 1);
             }
-
-            // 3. Точно подсчитываем количество рёбер и выделяем массив lines без List<T>
-            // Меридианы: latSteps * lonSteps
-            // Параллели: (latSteps - 1) * lonSteps
-            // Диагонали: (latSteps - 2) * lonSteps
-            int totalEdges = (3 * latSteps - 3) * lonSteps;
-            lines = new double[totalEdges, 6];
-
-            int edgeIndex = 0;
-
-            for (int i = 0; i < latSteps; i++)
+            else // если прошлый ряд без сдвига
             {
-                for (int j = 0; j < lonSteps; j++)
-                {
-                    int jNext = (j + 1) % lonSteps;
-
-                    // Вертикальное ребро (меридиан)
-                    AddEdge(ref edgeIndex,
-                        grid[i, j, 0], grid[i, j, 1], grid[i, j, 2],
-                        grid[i + 1, j, 0], grid[i + 1, j, 1], grid[i + 1, j, 2]);
-
-                    // Горизонтальное ребро (параллель, кроме самого северного полюса)
-                    if (i > 0)
-                    {
-                        AddEdge(ref edgeIndex,
-                            grid[i, j, 0], grid[i, j, 1], grid[i, j, 2],
-                            grid[i, jNext, 0], grid[i, jNext, 1], grid[i, jNext, 2]);
-                    }
-
-                    // Диагональное ребро (треугольная сетка)
-                    if (i > 0 && i < latSteps - 1)
-                    {
-                        AddEdge(ref edgeIndex,
-                            grid[i, j, 0], grid[i, j, 1], grid[i, j, 2],
-                            grid[i + 1, jNext, 0], grid[i + 1, jNext, 1], grid[i + 1, jNext, 2]);
-                    }
-                }
+                for (int i = 0; i < (cols - 1); i++)
+                    setLine(i + 0.5d, Terrain[i], genZ, i + 1, lastTerrain[i + 1], genZ - 1);
+                for (int i = 0; i < cols; i++)
+                    setLine(i + 0.5d, Terrain[i], genZ, i, lastTerrain[i], genZ - 1);
             }
+            
+            // подготавливаем для следующей генерации
+            lastTerrain = Terrain;
+            genZ++;
+        }
+        
+        private void setLine(double x1, double y1, double z1, double x2, double y2, double z2) 
+        {
+            //добавляем ребро в стек отрисовки (циклично)
+            lines[indexLastFree, 0] = x1 * scale + XDiv;
+            lines[indexLastFree, 1] = y1 * scale + YDiv;
+            lines[indexLastFree, 2] = z1 * scale + ZDiv;
+            lines[indexLastFree, 3] = x2 * scale + XDiv;
+            lines[indexLastFree, 4] = y2 * scale + YDiv;
+            lines[indexLastFree, 5] = z2 * scale + ZDiv;
+            indexLastFree = (indexLastFree+1) % (rows * sizeOneRow);
         }
 
-        private void genNewGrid()
+        private double getHeight(double x, double z) // Получаем высоту точки рельефа по двум координатам
         {
+            double result = 0;
+            // Большие плавные горы
+            result += Math.Pow((Math.Sin(x * 0.13 + Math.Cos(z * 0.17)) + Math.Cos(z * 0.11 - Math.Sin(x * 0.19)) + 2.0) * 0.25, 4) * 16.0;
 
+            // Резкие горы
+            result += Math.Pow(1.0 - Math.Abs(Math.Sin(x * 0.05 + z * 0.07 + 2.2 * Math.Sin(x * 0.04 - z * 0.06 + Math.Cos(x * 0.02 + z * 0.03)))), 5) * Math.Pow(1.0 - Math.Abs(Math.Cos(x * 0.06 - z * 0.04 + 1.9 * Math.Cos(x * 0.03 + z * 0.05))), 3) * 15.0;
+            
+            // После основной массы создаем коридор для камеры
+            result *= c(4 * (((double)x / (double)cols) - 0.5));
+
+            // Небольшая рябъ
+            result += (Math.Sin(x * 1.33 * scale) * Math.Cos(z * 1 * scale) + 0.5 * Math.Sin((x * scale + z * scale) * 1.33)) * (0.1 / scale);
+            return result;
         }
-        private void InitGrid()
+        private double c(double x) //сглаженное создание коридора в пределах X=(-1;1) при других X y=1
         {
-            int rows = 640;             // количество горизонтальных рядов
-            int cols = 80;             // количество вершин в каждом ряду
-            double step = 0.2;        // длина стороны равностороннего треугольника (в проекции XZ)
-            double heightScale = 0.6;  // амплитуда высоты холмов
-
-            // Случайные фазы и частоты волн, чтобы при каждом вызове рельеф был разным
-            double phase1 = 0.1 * 2.0 * Math.PI;
-            double phase2 = 0.1 * 2.0 * Math.PI;
-            double freq1 = 1.2 + 0.1 * 1.3;
-            double freq2 = 1.2 + 0.1 * 1.3;
-
-            // Шаг по оси Z равен высоте равностороннего треугольника: step * sqrt(3) / 2
-            double rowStepZ = step * Math.Sqrt(3.0) / 2.0;
-
-            // Центрируем всю поверхность относительно (0, 0, 0) для удобного вращения
-            double totalWidth = (cols - 1) * step + step * 0.5;
-            double totalDepth = (rows - 1) * rowStepZ;
-            double offsetX = -totalWidth / 2.0;
-            double offsetZ = -totalDepth / 2.0;
-
-            // 1. Вычисляем координаты всех вершин сетки: grid[ряд, столбец, x/y/z]
-            double[,,] grid = new double[rows, cols, 3];
-
-            for (int r = 0; r < rows; r++)
-            {
-                // Сдвигаем каждый нечётный ряд на полшага по X, чтобы получились равносторонние треугольники
-                double staggerX = (r % 2 == 1) ? (step * 0.5) : 0.0;
-                double z = offsetZ + r * rowStepZ;
-
-                for (int c = 0; c < cols; c++)
-                {
-                    double x = offsetX + c * step + staggerX;
-
-                    // Плавный случайный рельеф на базе sin и cos
-                    double y = (
-                        Math.Sin(x * freq1 + phase1) * Math.Cos(z * freq2 + phase2) +
-                        0.5 * Math.Sin((x + z) * freq1 - phase2)
-                    ) * heightScale;
-
-                    grid[r, c, 0] = x;
-                    grid[r, c, 1] = y;
-                    grid[r, c, 2] = z;
-                }
-            }
-
-            // 2. Выделяем точный размер массива lines без List<T>:
-            // Горизонтальных рёбер: rows * (cols - 1)
-            // Межрядовых рёбер: (rows - 1) * 2 * (cols - 1)
-            int totalEdges = rows * (cols - 1) + (rows - 1) * 2 * (cols - 1);
-            lines = new double[totalEdges, 6];
-
-            int edgeIndex = 0;
-
-            // 3. Записываем рёбра строго в порядке:
-            // [горизонтальный ряд r] -> [межрядовые рёбра между r и r+1] -> [горизонтальный ряд r+1] ...
-            for (int r = 0; r < rows; r++)
-            {
-                // Горизонтальная линия из рёбер текущего ряда
-                for (int c = 0; c < cols - 1; c++)
-                {
-                    AddEdge(ref edgeIndex,
-                        grid[r, c, 0], grid[r, c, 1], grid[r, c, 2],
-                        grid[r, c + 1, 0], grid[r, c + 1, 1], grid[r, c + 1, 2]);
-                }
-
-                // Межрядовые рёбра между рядом r и рядом r + 1 (кроме самого последнего ряда)
-                if (r < rows - 1)
-                {
-                    for (int c = 0; c < cols - 1; c++)
-                    {
-                        if (r % 2 == 0)
-                        {
-                            // Чётный ряд сдвинут левее относительно нечётного:
-                            // (r, c) -> (r+1, c) и (r+1, c) -> (r, c+1)
-                            AddEdge(ref edgeIndex,
-                                grid[r, c, 0], grid[r, c, 1], grid[r, c, 2],
-                                grid[r + 1, c, 0], grid[r + 1, c, 1], grid[r + 1, c, 2]);
-
-                            AddEdge(ref edgeIndex,
-                                grid[r + 1, c, 0], grid[r + 1, c, 1], grid[r + 1, c, 2],
-                                grid[r, c + 1, 0], grid[r, c + 1, 1], grid[r, c + 1, 2]);
-                        }
-                        else
-                        {
-                            // Нечётный ряд сдвинут правее относительно чётного:
-                            // (r, c) -> (r+1, c+1) и (r+1, c+1) -> (r, c+1)
-                            AddEdge(ref edgeIndex,
-                                grid[r, c, 0], grid[r, c, 1], grid[r, c, 2],
-                                grid[r + 1, c + 1, 0], grid[r + 1, c + 1, 1], grid[r + 1, c + 1, 2]);
-
-                            AddEdge(ref edgeIndex,
-                                grid[r + 1, c + 1, 0], grid[r + 1, c + 1, 1], grid[r + 1, c + 1, 2],
-                                grid[r, c + 1, 0], grid[r, c + 1, 1], grid[r, c + 1, 2]);
-                        }
-                    }
-                }
-            }
+            if (Math.Abs(x) < 1)
+                return (1 - (1 - x * x) * (1 - x * x));
+            return 1;
         }
 
-        private void AddEdge(ref int index, double x1, double y1, double z1, double x2, double y2, double z2)
+        private void OnTimerTick(object sender, EventArgs e) // Основной цикл прогрузки
         {
-            lines[index, 0] = x1 + XDiv;
-            lines[index, 1] = y1 + YDiv;
-            lines[index, 2] = z1 + ZDiv;
-            lines[index, 3] = x2 + XDiv;
-            lines[index, 4] = y2 + YDiv;
-            lines[index, 5] = z2 + ZDiv;
-            index++;
-        }
+            // Двигаем камеру
+            camera_z += 0.2;
+            camera_x = Math.Sin(camera_z*0.1)*2;
+            camera_y = Math.Sin(camera_z * 0.5 + 1) * 0.1;
 
 
-        private void OnTimerTick(object sender, EventArgs e)
-        {
-            // Изменяем углы вращения каждый кадр
-            angleX += 0;
-            angleY += 0;
-            angleZ += 0;
-            camera_z -= 0.1;
-
-            if (false)
+            // Создаем новый ряд поверхности
+            if (camera_z/scale + rows - (genZ) >= -1)
             {
-                angleY = 0;
-                InitGrid();
+                genNewRow();
             }
+
+            // Двигаем анимацию солнца
+            indexSun = (camera_z*0.17) % 1;
 
             this.Invalidate();
         }
 
-        // Вращение точки в 3D вокруг осей X, Y, Z и проекция на 2D-экран
-
-        private bool ProjectPoint(double x, double y, double z, out PointF screenPoint)
+        private PointF ProjectPoint(double x, double y, double z) //Расчет перспективы
         {
-            // 1. Сдвигаем объект от камеры по оси Z (поворот не нужен, так как углы = 0)
-            double cameraDistance = 5.0;
-            double zCam = z + cameraDistance;
+            double invZ = fov / z; //расчет перспективы (z вектор направлен от камеры) камера всегда смотрит вперед для оптимизации
 
-            // 2. Отсекаем всё, что за камерой или дальше дистанции прорисовки
-            if (zCam <= 0.1 || zCam > MaxRenderDistance)
-            {
-                screenPoint = PointF.Empty;
-                return false;
-            }
+            float sx = (float)(x * invZ + ClientSize.Width * 0.5);   // разложение на X
+            float sy = (float)(-y * invZ + ClientSize.Height * 0.5); // разложение на Y (- берется от того что экран рисует сверху вниз, а в мире у нас снизу вверх)
 
-            // 3. Перспективная проекция на экран (одно деление вместо двух)
-            double fov = 450.0 * fov1;
-            double invZ = fov / zCam;
-
-            float sx = (float)(x * invZ + ClientSize.Width * 0.5);
-            float sy = (float)(-y * invZ + ClientSize.Height * 0.5);
-
-            screenPoint = new PointF(sx, sy);
-            return true;
+            return new PointF(sx, sy);
         }
-
-        // Максимальная дистанция видимости (дальше неё рёбра отбрасываются)
-        private const double MaxRenderDistance = 12.0;
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
 
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            e.Graphics.Clear(Color.FromArgb(30, 30, 30));
+            //Сглаживание
+            //e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
 
-            if (lines == null) return;
-
-            int edgeCount = lines.GetLength(0);
-
-            using (Pen edgePen = new Pen(Color.Cyan, 2f))
+            //Очишаем экран
+            e.Graphics.Clear(bgColor);
+            
+            //Рисуем фон и солнце
+            using (SolidBrush customBrush = new SolidBrush(Color.FromArgb(0xff, 0, 0, 0)))
             {
-                for (int i = 0; i < edgeCount; i++)
+                //Рисуем фон на поверхности
+                e.Graphics.FillRectangle(customBrush, 0, (int)(ClientSize.Height * 0.55f), ClientSize.Width, (int)(ClientSize.Height * (1 - 0.55)));
+
+                //Рисуем солнце
+                customBrush.Color = Color.FromArgb(0xff, 237, 135, 9);
+                e.Graphics.FillEllipse(customBrush, (int)(ClientSize.Width * (0.5 - sizeSun / 2)), (int)(ClientSize.Height * (0.55f - sizeSun)), (int)(ClientSize.Width * sizeSun), (int)(ClientSize.Height * sizeSun));
+
+                //Рисуем полоски на солнце
+                customBrush.Color = bgColor;
+                for (int i = 0; i < 6; i++)
                 {
-                    double z1 = lines[i, 2] + camera_z;
-                    double z2 = lines[i, 5] + camera_z;
+                    e.Graphics.FillRectangle(customBrush, 0, (int)(ClientSize.Height * (0.55f - sizeSun * (0.06 * (6 - indexSun - i)))), ClientSize.Width, (int)(ClientSize.Height * sizeSun * (0.01 * (i + indexSun))));
+                }
+            }
 
-                    if ((z1 > MaxRenderDistance && z2 > MaxRenderDistance))
-                    {
+            //рисуем поверхность
+            using (Pen edgePen = new Pen(Color.FromArgb(0xff, 0, 0xff, 0xff), 2f))
+            {
+                for (int i = 0; i < rows*sizeOneRow; i++)
+                {
+                    double z1 = lines[i, 2] - camera_z; // Расчитываем координату z1
+                    double z2 = lines[i, 5] - camera_z; // Расчитываем координату z2
+
+                    if(z1 < 0.1 || z2 < 0.1) // выкидываем если точки слишком близко к камере (в том числе за ее границами)
                         continue;
-                    }
 
-                    double x1 = lines[i, 0];
-                    double y1 = lines[i, 1];
-                    double x2 = lines[i, 3];
-                    double y2 = lines[i, 4];
+                    double x1 = lines[i, 0] + camera_x;
+                    double x2 = lines[i, 3] + camera_x;
 
-                    if (ProjectPoint(x1, y1, z1, out PointF p1) &&
-                        ProjectPoint(x2, y2, z2, out PointF p2))
-                    {
-                        // 2. Дополнительная оптимизация: не рисуем линию, если она полностью за краями экрана
-                        if ((p1.X < 0 && p2.X < 0) || (p1.X > ClientSize.Width && p2.X > ClientSize.Width) ||
-                            (p1.Y < 0 && p2.Y < 0) || (p1.Y > ClientSize.Height && p2.Y > ClientSize.Height))
-                        {
-                            continue;
-                        }
+                    double y1 = lines[i, 1] + camera_y;
+                    double y2 = lines[i, 4] + camera_y;
 
-                        e.Graphics.DrawLine(edgePen, p1, p2);
-                    }
+                    PointF p1 = ProjectPoint(x1, y1, z1); //получаем перспективу на экран
+                    PointF p2 = ProjectPoint(x2, y2, z2); //получаем перспективу на экран
+
+                    // не рисуем ребро полностью за экраном
+                    if ((p1.X < 0 && p2.X < 0) || (p1.X > ClientSize.Width && p2.X > ClientSize.Width) ||
+                        (p1.Y < 0 && p2.Y < 0) || (p1.Y > ClientSize.Height && p2.Y > ClientSize.Height)) 
+                        continue;
+
+                    e.Graphics.DrawLine(edgePen, p1, p2); //рисуем ребро
                 }
             }
         }
-
     }
 }
