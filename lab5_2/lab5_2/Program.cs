@@ -9,19 +9,35 @@ namespace lab5_2
 {
     internal class Program
     {
-        private static Int32[] X;
-        private static Int32[] Y;
         static void Main(string[] args)
         {
-            
+            Int32[] X;
+            Int32[] Y;
             X = InputFromFile("C:\\Users\\Ghost\\source\\repos\\lab5_2\\lab5_2\\X.txt");
-            Int32[] modsX = GetMods(X);
-            Print(modsX);
             Y = CopyWithChet(X);
+            Print(X, "X");
+            Print(Y, "Y");
+
+            PrintMods(X, "X");
+            PrintMods(Y, "Y");
+
+            Console.WriteLine("Удаление элеметнов в массиве X");
             X = RemoveMaxBetweenMin(X);
+            Console.WriteLine("Удаление элеметнов в массиве Y");
             Y = RemoveMaxBetweenMin(Y);
-            Print(X);
-            
+
+            Print(X, "X");
+            Print(Y, "Y");
+
+
+            PrintMods(X, "X");
+            PrintMods(Y, "Y");
+
+            Console.WriteLine("Запись результата в файл");
+            OutputIntoFile(Y, "C:\\Users\\Ghost\\source\\repos\\lab5_2\\lab5_2\\Y.txt");
+
+            Console.WriteLine("Готово.");
+            Console.ReadKey();
         }
         private static Int32[] InputFromFile(String path) 
         {
@@ -36,12 +52,12 @@ namespace lab5_2
         }
         private static void OutputIntoFile(Int32[] arr, String path)
         {
-            //Вsвод значений из массива по строчно в файл
-            string[] lines = File.ReadAllLines(path);
-            arr = new Int32[lines.Length];
-            for (int i = 0; i < lines.Length; i++)
+            using (StreamWriter writer = new StreamWriter(path, append: false)) // поток записи
             {
-                arr[i] = Convert.ToInt32(lines[i]);
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    writer.WriteLine(arr[i].ToString());
+                }
             }
         }
         private static Int32[] CopyWithChet(Int32[] arr1)
@@ -104,66 +120,70 @@ namespace lab5_2
             }
             return iMin;
         }
-        private static Int32[] GetMods(Int32[] arr1)
+        private static Int32[] getMods(Int32[] arr1)
         {
-            //Ищем моды в массиве
-            Int32[] Cols = new Int32[arr1.Length]; //Сохраняем количество одинаковых элементов в массиве
-            bool isNew; //флаг для обработки (чтобы не дублировать количество элементов)
-            for(int i = 0; i < arr1.Length; i++) //считаем элементы
+            string output = "";
+            string outputCount = "";
+            string[] temp;
+            bool isNew;
+            Int32 MaxCount = 0;
+            Int32 count;
+            for(int i = 0; i < arr1.Length; i++)
             {
-                isNew = true;
-                for (int j = 0; j < arr1.Length; j++)
+                count = countInArray(arr1, arr1[i]);
+                if (count>MaxCount)
                 {
-                    if (arr1[i] == arr1[j] && Cols[j]!=0)
+                    MaxCount = count;
+                    output = arr1[i].ToString();
+                } else if(count == MaxCount)
+                {
+                    temp = output.Split(' ');
+                    isNew = true;
+                    for(int j = 0; j<temp.Length; j++)
                     {
-                        isNew = false;
-                        Cols[j]++;
-                        break;
+                        if (Int32.Parse(temp[j]) == arr1[i])
+                        {
+                            isNew = false;
+                        }
                     }
-                }
-                if (isNew)
-                {
-                    Cols[i]++;
+                    if(isNew)
+                        output += ' ' + arr1[i].ToString();
                 }
             }
-            Int32 max = Cols[0];
-            Int32 index = 0;
-            Cols[0] = arr1[0];
-            for(int i = 0; i < Cols.Length; i++) //Ищем максимальное количество и его дубли и записываем в начало Cols
+            temp = output.Split(' ');
+            Int32[] nums = new int[temp.Length];
+            for(int i = 0; i < nums.Length; i++)
             {
-                if (Cols[i] > max)
-                {
-                    max = Cols[i];
-                    index = 0;
-                    Cols[index] = arr1[i];
-                } else if (Cols[i] == max)
-                {
-                    index++;
-                    Cols[index] = arr1[i];
-                }
+                nums[i] = Int32.Parse(temp[i]);
             }
-            Int32[] mods = new Int32[index+1];
-            for (int i = 0; i<=index; i++) //копируем в отдельный массив
-                mods[i] = Cols[i];
-            return mods;
+            return nums;
         }
-        private static Int32 GetNumInclude(Int32[] arr1, Int32 elem)
+        private static void PrintMods(Int32[] arr1, string name)
         {
-            //число включений элемента в массиве
-            Int32 n = 0;
+            Int32[] x = getMods(arr1);
+            if (x.Length > 1)
+                Console.WriteLine("Множество {0} мультимодально", name);
+            Console.Write("Мода {0}:", name);
+            for (int i = 0; i < x.Length; i++)
+                Console.Write(" " + x[i]);
+            Console.WriteLine();
+        }
+        private static int countInArray(Int32[] arr1, Int32 target)
+        {
+            int count = 0;
             for (int i = 0; i < arr1.Length; i++)
             {
-                if(arr1[i] == 0)
+                if (arr1[i]==target)
                 {
-                    n++;
+                    count++;
                 }
             }
-            return n;
+            return count;
         }
-        private static void Print(Int32[] arr)
+        private static void Print(Int32[] arr, string name)
         {
             //Вывод результата
-            Console.Write("Результат: ");
+            Console.Write("Массив {0}: ", name);
             for (int i = 0; i < arr.Length; i++)
                 Console.Write("{0} ", arr[i]);
             Console.Write("\n");
